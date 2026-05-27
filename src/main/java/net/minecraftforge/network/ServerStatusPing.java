@@ -9,6 +9,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.Identifier;
@@ -99,8 +100,11 @@ public record ServerStatusPing(
                     fmlVer, truncated.orElse(false)
             ))));
 
-
     public ServerStatusPing() {
+        this(NetworkContext.NET_VERSION);
+    }
+
+    public ServerStatusPing(int fmlNetworkVer) {
         this(
             NetworkRegistry.buildChannelVersionsForListPing(),
             Util.make(new HashMap<>(), map -> ModList.get().forEachModContainer((modid, mc) ->
@@ -108,7 +112,7 @@ public record ServerStatusPing(
                     .map(IExtensionPoint.DisplayTest::suppliedVersion)
                     .map(Supplier::get)
                     .orElse(IExtensionPoint.DisplayTest.IGNORESERVERONLY)))),
-            NetworkContext.NET_VERSION,
+            fmlNetworkVer,
             false
         );
     }
@@ -173,7 +177,8 @@ public record ServerStatusPing(
             // write the channels for this mod, if any
             for (var entry : channelsForMod) {
                 buf.writeUtf(entry.getKey().getPath());
-                buf.writeVarInt(entry.getValue().version());
+                if (fmlNetworkVer < 1 || fmlNetworkVer > 3) buf.writeVarInt(entry.getValue().version());
+                else buf.writeUtf(String.valueOf(entry.getValue().version())); // This is used by the ServerStatusPingTest to generate a buffer matching 1.18.1-1.20.1 servers.
                 buf.writeBoolean(entry.getValue().required());
             }
 
@@ -225,10 +230,10 @@ public record ServerStatusPing(
                 var modVersion = isIgnoreServerOnly ? IExtensionPoint.DisplayTest.IGNORESERVERONLY : buf.readUtf();
                 for (var i1 = 0; i1 < channelSize; i1++) {
                     var channelName = buf.readUtf();
-                    var channelVersion = buf.readVarInt();
-                    var requiredOnClient = buf.readBoolean();
+                    var channelVersion = fmlNetworkVersion < 1 || fmlNetworkVersion > 3 ? buf.readVarInt() : Mth.getInt(buf.readUtf(), -1);
+                    var requiredOnClient = buf.readByte();
                     final Identifier id = Identifier.fromNamespaceAndPath(modId, channelName);
-                    channels.put(id, new ChannelData(id, channelVersion, requiredOnClient));
+                    channels.put(id, new ChannelData(id, channelVersion, requiredOnClient != 0));
                 }
 
                 mods.put(modId, modVersion);
